@@ -134,9 +134,9 @@ body {
 }
 
 #mainEmblemImg {
-    width: 300px;
-    max-width: 100%;
-    max-height: 260px;
+    width: 70vh;
+    /* max-width: 100%;
+    max-height: 260px; */
     height: auto;
     object-fit: contain;
 }
@@ -642,7 +642,7 @@ body.dark-mode .task-card-outer.overdue {
     position: fixed;
     bottom: 88px;
     left: 50%;
-    transform: translateX(-50%) translateY(10px);
+    transform: translate(-50%, 10px);
     background-color: var(--espresso-dark);
     color: #FFFFFF;
     padding: 12px 20px;
@@ -655,12 +655,15 @@ body.dark-mode .task-card-outer.overdue {
     z-index: 200;
     opacity: 0;
     max-width: 90%;
-    white-space: nowrap;
+    text-align: center;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+    transition: opacity 0.2s ease, transform 0.2s ease;
+    pointer-events: none;
 }
 
 .success-toast.show {
     opacity: 1;
-    transform: translateX(-50%) translateY(0);
+    transform: translate(-50%, 0);
 }
 
 .toast-check {

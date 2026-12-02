@@ -1,16 +1,14 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
-import { 
-    getFirestore, 
-    collection, 
-    addDoc, 
-    onSnapshot, 
-    doc, 
-    updateDoc, 
-    deleteDoc, 
-    query, 
-    orderBy, 
-    serverTimestamp 
-} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import {
+    getDatabase,
+    ref,
+    push,
+    set,
+    update,
+    remove,
+    onValue,
+    serverTimestamp
+} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
 
 // =====================================================================
 // 1. הגדרות לוגואים ותמונות מערכת
@@ -26,50 +24,39 @@ const BRANDING_CONFIG = {
 // =====================================================================
 const USERS = [
     { id: "u1", username: "מאיהלוי", password: "לוימאיה", displayName: "מאיה", avatar: "" },
-    { id: "u2", username: "יהונתןצמח",  password: "צמחיהונתן", displayName: "יהונתן",   avatar: "" },
-    { id: "u3", username: "יהונתןכלגי",   password: "כלגייהונתן", displayName: "יהונתן",  avatar: "" },
-    { id: "u4", username: "אליהואסבן",  password: "אסבןאליהו", displayName: "אליהו",   avatar: "" },
-    { id: "u5", username: "סערפלד",  password: "פלדסער", displayName: "סער",   avatar: "" },
-    { id: "u6", username: "גאיהקורקוס",  password: "קורקוסגאיה", displayName: "גאיה",   avatar: "" },
-    { id: "u7", username: "נריההירש",  password: "הירשנריה", displayName: "נריה",   avatar: "" },
-    { id: "u8", username: "נויהעופר",  password: "עופרנויה", displayName: "נויה",   avatar: "" },
-    { id: "u9", username: "אבלינהוורוניק",  password: "וורוניקאבלינה", displayName: "אבלינה",   avatar: "" },
-    { id: "u10", username: "שיראלאטמוזגין",  password: "אטמוזגיןשיראל", displayName: "שיראל",   avatar: "" },
-    { id: "u11", username: "ליהזרקו",  password: "זרקוליה", displayName: "ליה",   avatar: "" },
-    { id: "u12", username: "יובלמור",  password: "מוריובל", displayName: "יובל",   avatar: "" },
-    { id: "u13", username: "איתיבוחניק",  password: "בוחניקאיתי", displayName: "איתי",   avatar: "" },
-    { id: "u14", username: "מרדכיעדי",  password: "עדימרדכי", displayName: "מרדכי",   avatar: "" },
-    { id: "u15", username: "ערןחביב",  password: "חביבערן", displayName: "ערן",   avatar: "" },
-    { id: "u16", username: "לינוילוי",  password: "לוילינוי", displayName: "לינוי",   avatar: "" },
-
-
-
-
-
-
-
-
-
-
-
+    { id: "u2", username: "יהונתןצמח", password: "צמחיהונתן", displayName: "יהונתן", avatar: "" },
+    { id: "u3", username: "יהונתןכלגי", password: "כלגייהונתן", displayName: "יהונתן", avatar: "" },
+    { id: "u4", username: "אליהואסבן", password: "אסבןאליהו", displayName: "אליהו", avatar: "" },
+    { id: "u5", username: "סערפלד", password: "פלדסער", displayName: "סער", avatar: "" },
+    { id: "u6", username: "גאיהקורקוס", password: "קורקוסגאיה", displayName: "גאיה", avatar: "" },
+    { id: "u7", username: "נריההירש", password: "הירשנריה", displayName: "נריה", avatar: "" },
+    { id: "u8", username: "נויהעופר", password: "עופרנויה", displayName: "נויה", avatar: "" },
+    { id: "u9", username: "אבלינהוורוניק", password: "וורוניקאבלינה", displayName: "אבלינה", avatar: "" },
+    { id: "u10", username: "שיראלאטמוזגין", password: "אטמוזגיןשיראל", displayName: "שיראל", avatar: "" },
+    { id: "u11", username: "ליהזרקו", password: "זרקוליה", displayName: "ליה", avatar: "" },
+    { id: "u12", username: "יובלמור", password: "מוריובל", displayName: "יובל", avatar: "" },
+    { id: "u13", username: "איתיבוחניק", password: "בוחניקאיתי", displayName: "איתי", avatar: "" },
+    { id: "u14", username: "מרדכיעדי", password: "עדימרדכי", displayName: "מרדכי", avatar: "" },
+    { id: "u15", username: "ערןחביב", password: "חביבערן", displayName: "ערן", avatar: "" },
+    { id: "u16", username: "לינוילוי", password: "לוילינוי", displayName: "לינוי", avatar: "" }
 ];
 
 // =====================================================================
-// 3. חיבור ל-Firebase
+// 3. חיבור ל-Firebase Realtime Database
 // =====================================================================
 const firebaseConfig = {
-  apiKey: "AIzaSyCF12mpYLiGgRWerX2RCUZftdh09uiQrmQ",
-  authDomain: "bomgdudim.firebaseapp.com",
-  databaseURL: "https://bomgdudim-default-rtdb.europe-west1.firebasedatabase.app",
-  projectId: "bomgdudim",
-  storageBucket: "bomgdudim.firebasestorage.app",
-  messagingSenderId: "458194947873",
-  appId: "1:458194947873:web:5d6644d16173c7ffa37860",
+    apiKey: "AIzaSyCF12mpYLiGgRWerX2RCUZftdh09uiQrmQ",
+    authDomain: "bomgdudim.firebaseapp.com",
+    databaseURL: "https://bomgdudim-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "bomgdudim",
+    storageBucket: "bomgdudim.firebasestorage.app",
+    messagingSenderId: "458194947873",
+    appId: "1:458194947873:web:5d6644d16173c7ffa37860"
 };
 
 const app = initializeApp(firebaseConfig);
-const db = getFirestore(app);
-const tasksRef = collection(db, "unit_tasks");
+const db = getDatabase(app);
+const tasksRef = ref(db, "unit_tasks");
 
 let currentUser = null;
 let allTasks = [];
@@ -249,18 +236,26 @@ function renderUserAvatar() {
     }
 }
 
-// ================= Firebase ומשימות =================
+// ================= Firebase Realtime Database ומשימות =================
 function initRealtimeTasks() {
-    const q = query(tasksRef, orderBy("createdAt", "desc"));
-
-    onSnapshot(q, (snapshot) => {
-        allTasks = snapshot.docs.map(doc => ({
-            id: doc.id,
-            ...doc.data()
-        }));
+    onValue(tasksRef, (snapshot) => {
+        const data = snapshot.val();
+        if (!data) {
+            allTasks = [];
+        } else {
+            allTasks = Object.entries(data).map(([id, task]) => ({
+                id,
+                ...task
+            }));
+            allTasks.sort((a, b) => {
+                const timeA = typeof a.createdAt === "number" ? a.createdAt : 0;
+                const timeB = typeof b.createdAt === "number" ? b.createdAt : 0;
+                return timeB - timeA;
+            });
+        }
         renderTasksFeed();
     }, (err) => {
-        console.error(err);
+        console.error("שגיאה בקריאת משימות מ-Realtime Database:", err);
     });
 }
 
@@ -397,7 +392,7 @@ function renderTasksFeed() {
 
 async function toggleArchiveTask(taskId, archiveState) {
     try {
-        await updateDoc(doc(db, "unit_tasks", taskId), { archived: archiveState });
+        await update(ref(db, `unit_tasks/${taskId}`), { archived: archiveState });
     } catch (e) {
         console.error("שגיאה בעדכון משימה:", e);
     }
@@ -429,7 +424,7 @@ document.getElementById("confirmDeleteBtn")?.addEventListener("click", async () 
     closeDeleteConfirm();
 
     try {
-        await deleteDoc(doc(db, "unit_tasks", taskId));
+        await remove(ref(db, `unit_tasks/${taskId}`));
         showSuccessPopup("המשימה נמחקה");
     } catch (e) {
         console.error("שגיאה במחיקת משימה:", e);
@@ -485,7 +480,7 @@ modalOverlay.addEventListener("click", (e) => {
     if (e.target === modalOverlay) closeTaskModal();
 });
 
-function showSuccessPopup(message = "המשימה נוספה בהצלחה") {
+function showSuccessPopup(message = "משימה חדשה הועלתה בהצלחה") {
     const toast = document.getElementById("successToast");
     const textEl = document.getElementById("successToastText");
     if (!toast || !textEl) return;
@@ -518,7 +513,7 @@ taskFormEl.addEventListener("submit", async (e) => {
         if (!existing || !canCurrentUserEdit(existing)) return;
 
         try {
-            await updateDoc(doc(db, "unit_tasks", existing.id), {
+            await update(ref(db, `unit_tasks/${existing.id}`), {
                 description: desc,
                 deadline: deadline,
                 assigneeId: assigneeId,
@@ -530,13 +525,14 @@ taskFormEl.addEventListener("submit", async (e) => {
             showSuccessPopup("המשימה עודכנה בהצלחה");
         } catch (err) {
             console.error("שגיאה בעדכון משימה:", err);
-            alert("לא ניתן לעדכן כרגע – בדקי את החיבור ל-Firebase.");
+            alert("לא ניתן לעדכן כרגע – בדקי את החיבור ל-Realtime Database.");
         }
         return;
     }
 
     try {
-        await addDoc(tasksRef, {
+        const newTaskRef = push(tasksRef);
+        await set(newTaskRef, {
             description: desc,
             deadline: deadline,
             assigneeId: assigneeId,
@@ -550,10 +546,10 @@ taskFormEl.addEventListener("submit", async (e) => {
 
         e.target.reset();
         closeTaskModal();
-        showSuccessPopup("המשימה נוספה בהצלחה");
+        showSuccessPopup("משימה חדשה הועלתה בהצלחה");
     } catch (err) {
         console.error("שגיאה בהעלאת משימה:", err);
-        alert("לא ניתן לשמור כרגע – ודאי שהזנת את פרטי ה-Firebase ב-app.js");
+        alert("לא ניתן לשמור כרגע – בדקי את חוקי הגישה ב-Realtime Database.");
     }
 });
 
