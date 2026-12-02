@@ -24,8 +24,8 @@ const BRANDING_CONFIG = {
 // =====================================================================
 const USERS = [
     { id: "u1", username: "מאיהלוי", password: "לוימאיה", displayName: "מאיה", avatar: "" },
-    { id: "u2", username: "יהונתןצמח", password: "צמחיהונתן", displayName: "יהונתן", avatar: "" },
-    { id: "u3", username: "יהונתןכלגי", password: "כלגייהונתן", displayName: "יהונתן", avatar: "" },
+    { id: "u2", username: "יהונתןצמח", password: "צמחיהונתן", displayName: "יהונתן צמח", avatar: "" },
+    { id: "u3", username: "יהונתןכלגי", password: "כלגייהונתן", displayName: "יהונתן כלגי", avatar: "" },
     { id: "u4", username: "אליהואסבן", password: "אסבןאליהו", displayName: "אליהו", avatar: "" },
     { id: "u5", username: "סערפלד", password: "פלדסער", displayName: "סער", avatar: "" },
     { id: "u6", username: "גאיהקורקוס", password: "קורקוסגאיה", displayName: "גאיה", avatar: "" },
