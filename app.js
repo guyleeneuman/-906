@@ -73,8 +73,12 @@ let allTasks = [];
 let activeTab = "mine";
 let currentSort = "deadline";
 let selectedAssigneeFilter = "all";
-let ganttWeekOffset = 0;
+let ganttViewMode = "weekly";
+let ganttPeriodOffset = 0;
+let selectedMonthDayKey = null;
 let ganttAssigneeFilter = "all";
+let ganttShowCompleted = true;
+let selectedModalAssigneeIds = [];
 let editingTaskId = null;
 let pendingDeleteTask = null;
 let toastTimeoutId = null;
@@ -82,9 +86,31 @@ let toastTimeoutId = null;
 document.addEventListener("DOMContentLoaded", () => {
     initTheme();
     applyBrandingLogos();
-    populateAssigneeDropdowns();
+    populateAssigneeFilters();
+    renderAssigneeChecklist("");
     restoreSessionIfExists();
+    bindPdfExportEvents();
 });
+
+// ================= עזר למשתתפים מרובים =================
+function getTaskAssigneeIds(task) {
+    if (!task) return [];
+    const list = Array.isArray(task.assigneeIds) && task.assigneeIds.length > 0
+        ? task.assigneeIds
+        : (task.assigneeId ? [task.assigneeId] : []);
+    return [...new Set(list.filter(id => ALLOWED_USER_IDS.has(id)))];
+}
+
+function getTaskAssigneeNames(task) {
+    const ids = getTaskAssigneeIds(task);
+    if (ids.length > 0) {
+        return ids.map(id => USERS.find(u => u.id === id)?.displayName || id);
+    }
+    if (Array.isArray(task.assigneeNames) && task.assigneeNames.length > 0) {
+        return task.assigneeNames;
+    }
+    return task.assigneeName ? [task.assigneeName] : ["לא משויך"];
+}
 
 // ================= Dark / Light Mode =================
 function initTheme() {
@@ -152,34 +178,107 @@ function applyBrandingLogos() {
     }
 }
 
-function populateAssigneeDropdowns() {
-    const modalSelect = document.getElementById("taskAssigneeSelect");
+function populateAssigneeFilters() {
     const adminFilter = document.getElementById("adminAssigneeFilter");
     const ganttFilter = document.getElementById("ganttUserFilter");
 
-    modalSelect.innerHTML = `<option value="" disabled selected>בחר/י אחראי/ת לביצוע</option>`;
-    adminFilter.innerHTML = `<option value="all">כל הצוות</option>`;
-    ganttFilter.innerHTML = `<option value="all">כל החיילים</option>`;
+    if (adminFilter) adminFilter.innerHTML = `<option value="all">כל הצוות</option>`;
+    if (ganttFilter) ganttFilter.innerHTML = `<option value="all">כל החיילים</option>`;
 
     const sortedUsers = [...USERS].sort((a, b) => a.displayName.localeCompare(b.displayName, "he"));
 
     sortedUsers.forEach(u => {
-        const opt1 = document.createElement("option");
-        opt1.value = u.id;
-        opt1.textContent = u.displayName;
-        modalSelect.appendChild(opt1);
+        if (adminFilter) {
+            const opt2 = document.createElement("option");
+            opt2.value = u.id;
+            opt2.textContent = u.displayName;
+            adminFilter.appendChild(opt2);
+        }
 
-        const opt2 = document.createElement("option");
-        opt2.value = u.id;
-        opt2.textContent = u.displayName;
-        adminFilter.appendChild(opt2);
-
-        const opt3 = document.createElement("option");
-        opt3.value = u.id;
-        opt3.textContent = u.displayName;
-        ganttFilter.appendChild(opt3);
+        if (ganttFilter) {
+            const opt3 = document.createElement("option");
+            opt3.value = u.id;
+            opt3.textContent = u.displayName;
+            ganttFilter.appendChild(opt3);
+        }
     });
 }
+
+function renderAssigneeChecklist(searchQuery = "") {
+    const checklistEl = document.getElementById("taskAssigneesChecklist");
+    if (!checklistEl) return;
+
+    const q = searchQuery.trim().toLowerCase();
+    const sortedUsers = [...USERS]
+        .sort((a, b) => a.displayName.localeCompare(b.displayName, "he"))
+        .filter(u => !q || u.displayName.toLowerCase().includes(q));
+
+    checklistEl.innerHTML = sortedUsers.map(u => {
+        const checked = selectedModalAssigneeIds.includes(u.id);
+        return `
+            <label class="assignee-checkbox-item ${checked ? "is-checked" : ""}">
+                <input type="checkbox" value="${escapeHTML(u.id)}" ${checked ? "checked" : ""}>
+                <span>${escapeHTML(u.displayName)}</span>
+            </label>
+        `;
+    }).join("");
+
+    checklistEl.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener("change", () => {
+            const uid = cb.value;
+            if (cb.checked) {
+                if (!selectedModalAssigneeIds.includes(uid)) {
+                    selectedModalAssigneeIds.push(uid);
+                }
+            } else {
+                selectedModalAssigneeIds = selectedModalAssigneeIds.filter(id => id !== uid);
+            }
+            cb.closest(".assignee-checkbox-item")?.classList.toggle("is-checked", cb.checked);
+            renderSelectedAssigneesChips();
+        });
+    });
+
+    renderSelectedAssigneesChips();
+}
+
+function renderSelectedAssigneesChips() {
+    const previewEl = document.getElementById("selectedAssigneesPreview");
+    if (!previewEl) return;
+
+    if (selectedModalAssigneeIds.length === 0) {
+        previewEl.innerHTML = `<span class="no-assignees-hint">לא נבחרו משתתפים</span>`;
+        return;
+    }
+
+    previewEl.innerHTML = selectedModalAssigneeIds.map(id => {
+        const name = USERS.find(u => u.id === id)?.displayName || id;
+        return `
+            <span class="selected-assignee-chip">
+                ${escapeHTML(name)}
+                <button type="button" class="remove-chip-btn" data-remove-id="${escapeHTML(id)}" aria-label="הסר ${escapeHTML(name)}">×</button>
+            </span>
+        `;
+    }).join("");
+
+    previewEl.querySelectorAll(".remove-chip-btn").forEach(btn => {
+        btn.addEventListener("click", () => {
+            const targetId = btn.dataset.removeId;
+            selectedModalAssigneeIds = selectedModalAssigneeIds.filter(id => id !== targetId);
+            const searchVal = document.getElementById("assigneeSearchInput")?.value || "";
+            renderAssigneeChecklist(searchVal);
+        });
+    });
+}
+
+document.getElementById("assigneeSearchInput")?.addEventListener("input", (e) => {
+    renderAssigneeChecklist(e.target.value);
+});
+
+document.getElementById("clearAssigneesBtn")?.addEventListener("click", () => {
+    selectedModalAssigneeIds = [];
+    const searchVal = document.getElementById("assigneeSearchInput")?.value || "";
+    renderAssigneeChecklist(searchVal);
+});
 
 // ================= התחברות =================
 document.getElementById("loginForm").addEventListener("submit", (e) => {
@@ -214,7 +313,7 @@ function loginUser(user) {
         adminTabBtn?.classList.remove("hidden");
         adminFilterGroup?.classList.remove("hidden");
         ganttUserFilter?.classList.remove("hidden");
-        setActiveTab("admin"); // מנהל נכנס ישר לדשבורד העל (אפשר גם לשנות ל-"mine")
+        setActiveTab("admin");
     } else {
         adminTabBtn?.classList.add("hidden");
         adminFilterGroup?.classList.add("hidden");
@@ -248,7 +347,7 @@ document.getElementById("logoutBtn").addEventListener("click", () => {
     allTasks = [];
     selectedAssigneeFilter = "all";
     ganttAssigneeFilter = "all";
-    ganttWeekOffset = 0;
+    ganttPeriodOffset = 0;
     document.getElementById("dashboardScreen").classList.add("hidden");
     document.getElementById("logoutBtn").classList.add("hidden");
     document.getElementById("loginScreen").classList.remove("hidden");
@@ -293,8 +392,8 @@ function isTaskBelongingToSystemUsers(task) {
     if (!task || typeof task !== "object") return false;
     if (typeof task.description !== "string" || !task.description.trim()) return false;
 
-    const hasValidAssignee = Boolean(task.assigneeId && ALLOWED_USER_IDS.has(task.assigneeId));
-    if (!hasValidAssignee) return false;
+    const assigneeIds = getTaskAssigneeIds(task);
+    if (assigneeIds.length === 0) return false;
 
     if (task.createdBy && !ALLOWED_USER_IDS.has(task.createdBy)) {
         return false;
@@ -311,7 +410,11 @@ function initRealtimeTasks() {
             allTasks = [];
         } else {
             allTasks = Object.entries(data)
-                .map(([id, task]) => ({ id, ...task }))
+                .map(([id, task]) => ({
+                    id,
+                    ...task,
+                    archived: task.isOngoing ? false : Boolean(task.archived)
+                }))
                 .filter(isTaskBelongingToSystemUsers);
 
             allTasks.sort((a, b) => {
@@ -372,21 +475,49 @@ document.getElementById("adminAssigneeFilter")?.addEventListener("change", (e) =
     renderTasksFeed();
 });
 
-// אירועי ניווט בגאנט
+// ================= מאזיני גאנט שבועי / חודשי =================
+document.getElementById("viewModeWeeklyBtn")?.addEventListener("click", () => {
+    ganttViewMode = "weekly";
+    ganttPeriodOffset = 0;
+    selectedMonthDayKey = null;
+    updateGanttModeButtons();
+    renderGanttChart();
+});
+
+document.getElementById("viewModeMonthlyBtn")?.addEventListener("click", () => {
+    ganttViewMode = "monthly";
+    ganttPeriodOffset = 0;
+    selectedMonthDayKey = null;
+    updateGanttModeButtons();
+    renderGanttChart();
+});
+
+function updateGanttModeButtons() {
+    document.getElementById("viewModeWeeklyBtn")?.classList.toggle("active", ganttViewMode === "weekly");
+    document.getElementById("viewModeMonthlyBtn")?.classList.toggle("active", ganttViewMode === "monthly");
+}
+
 document.getElementById("ganttPrevWeekBtn")?.addEventListener("click", () => {
-    ganttWeekOffset -= 1;
+    ganttPeriodOffset -= 1;
+    selectedMonthDayKey = null;
     renderGanttChart();
 });
 document.getElementById("ganttNextWeekBtn")?.addEventListener("click", () => {
-    ganttWeekOffset += 1;
+    ganttPeriodOffset += 1;
+    selectedMonthDayKey = null;
     renderGanttChart();
 });
 document.getElementById("ganttTodayBtn")?.addEventListener("click", () => {
-    ganttWeekOffset = 0;
+    ganttPeriodOffset = 0;
+    selectedMonthDayKey = null;
     renderGanttChart();
 });
 document.getElementById("ganttUserFilter")?.addEventListener("change", (e) => {
     ganttAssigneeFilter = e.target.value;
+    renderGanttChart();
+});
+document.getElementById("ganttShowCompletedToggle")?.addEventListener("change", (e) => {
+    ganttShowCompleted = e.target.checked;
     renderGanttChart();
 });
 
@@ -407,8 +538,8 @@ function getSortedTasks(list) {
 
     if (currentSort === "assignee") {
         return copy.sort((a, b) => {
-            const nameA = USERS.find(u => u.id === a.assigneeId)?.displayName || a.assigneeName || "";
-            const nameB = USERS.find(u => u.id === b.assigneeId)?.displayName || b.assigneeName || "";
+            const nameA = getTaskAssigneeNames(a).join(", ");
+            const nameB = getTaskAssigneeNames(b).join(", ");
             return nameA.localeCompare(nameB, "he");
         });
     }
@@ -418,24 +549,24 @@ function getSortedTasks(list) {
     }
 
     return copy.sort((a, b) => {
-        const timeA = a.deadline ? new Date(a.deadline).getTime() : Number.POSITIVE_INFINITY;
-        const timeB = b.deadline ? new Date(b.deadline).getTime() : Number.POSITIVE_INFINITY;
+        const timeA = (!a.isOngoing && a.deadline) ? new Date(a.deadline).getTime() : Number.POSITIVE_INFINITY;
+        const timeB = (!b.isOngoing && b.deadline) ? new Date(b.deadline).getTime() : Number.POSITIVE_INFINITY;
         const safeA = Number.isNaN(timeA) ? Number.POSITIVE_INFINITY : timeA;
         const safeB = Number.isNaN(timeB) ? Number.POSITIVE_INFINITY : timeB;
         return safeA - safeB;
     });
 }
 
-function isTaskOverdue(deadlineRaw, isArchived) {
-    if (!deadlineRaw || isArchived) return false;
-    const targetTime = new Date(deadlineRaw).getTime();
+function isTaskOverdue(task, isArchived) {
+    if (!task || task.isOngoing || !task.deadline || isArchived) return false;
+    const targetTime = new Date(task.deadline).getTime();
     if (Number.isNaN(targetTime)) return false;
     return targetTime < Date.now();
 }
 
-function isTaskDueSoon(deadlineRaw, isArchived) {
-    if (!deadlineRaw || isArchived) return false;
-    const targetTime = new Date(deadlineRaw).getTime();
+function isTaskDueSoon(task, isArchived) {
+    if (!task || task.isOngoing || !task.deadline || isArchived) return false;
+    const targetTime = new Date(task.deadline).getTime();
     if (Number.isNaN(targetTime)) return false;
     const diff = targetTime - Date.now();
     return diff >= 0 && diff <= 24 * 60 * 60 * 1000;
@@ -448,13 +579,14 @@ function isTaskCreator(task) {
     return false;
 }
 
-function isTaskAssignee(task) {
-    if (!currentUser || !task) return false;
-    return task.assigneeId === currentUser.id;
+function isTaskAssignee(task, userId = null) {
+    const uid = userId || currentUser?.id;
+    if (!uid || !task) return false;
+    return getTaskAssigneeIds(task).includes(uid);
 }
 
 function canCurrentUserArchiveTask(task) {
-    if (!currentUser || !task) return false;
+    if (!currentUser || !task || task.isOngoing) return false;
     if (isAdminUser(currentUser)) return true;
     return isTaskCreator(task) || isTaskAssignee(task);
 }
@@ -491,9 +623,9 @@ function renderTasksFeed() {
 
     const filtered = visiblePool.filter(task => {
         if (isAdminUser(currentUser) && selectedAssigneeFilter !== "all" && activeTab !== "mine") {
-            if (task.assigneeId !== selectedAssigneeFilter) return false;
+            if (!isTaskAssignee(task, selectedAssigneeFilter)) return false;
         }
-        if (activeTab === "archive") return task.archived === true;
+        if (activeTab === "archive") return !task.isOngoing && task.archived === true;
         if (activeTab === "mine") return !task.archived && isTaskAssignee(task);
         return !task.archived;
     });
@@ -511,37 +643,41 @@ function renderTasksFeed() {
     }
 
     sorted.forEach(task => {
-        const assigneeObj = USERS.find(u => u.id === task.assigneeId);
-        const assigneeName = assigneeObj ? assigneeObj.displayName : (task.assigneeName || "");
-        const formattedDate = formatDeadline(task.deadline);
-        const overdue = isTaskOverdue(task.deadline, task.archived);
+        const isOngoing = Boolean(task.isOngoing);
+        const assigneeNames = getTaskAssigneeNames(task);
+        const primaryAssignee = assigneeNames[0] || "";
+        const formattedDate = isOngoing ? "" : formatDeadline(task.deadline);
+        const overdue = isTaskOverdue(task, task.archived);
         const creatorName = getCreatorLabel(task);
         const canArchive = canCurrentUserArchiveTask(task);
         const canManage = canCurrentUserManageTask(task);
 
         const card = document.createElement("article");
-        card.className = `task-card-outer ${overdue ? "overdue" : ""}`;
+        card.className = `task-card-outer ${overdue ? "overdue" : ""} ${task.archived ? "is-archived" : ""}`;
 
         card.innerHTML = `
             <div class="task-card-header">
                 <div class="assignee-chip">
-                    <span class="assignee-dot">${escapeHTML(assigneeName.charAt(0))}</span>
-                    <span>${escapeHTML(assigneeName)}</span>
+                    <span class="assignee-dot">${escapeHTML(primaryAssignee.charAt(0))}</span>
+                    <span>${escapeHTML(assigneeNames.join(" • "))}</span>
                 </div>
-                ${formattedDate ? `<span class="deadline-tag">${overdue ? "עבר התג\"ב: " : 'תג"ב: '}${escapeHTML(formattedDate)}</span>` : ""}
+                ${isOngoing
+                    ? `<span class="deadline-tag ongoing-tag">משימה שוטפת</span>`
+                    : (formattedDate ? `<span class="deadline-tag">${overdue ? "עבר התג\"ב: " : 'תג"ב: '}${escapeHTML(formattedDate)}</span>` : "")
+                }
             </div>
 
             <div class="task-card-inner">
-                <h4 class="task-title-text">${escapeHTML(task.description)}</h4>
+                <h4 class="task-title-text">${task.archived ? " " : ""}${escapeHTML(task.description)}</h4>
                 ${task.notes ? `<p class="task-notes-text">${escapeHTML(task.notes)}</p>` : ""}
                 <span class="task-creator-indicator">נוצר על ידי: ${escapeHTML(creatorName)}</span>
-                
+
                 <div class="task-card-actions">
-                    ${canArchive && !task.archived
-                        ? `<button class="action-pill-btn complete-btn" type="button">סיום והעברה לארכיון</button>`
+                    ${canArchive && !task.archived && !isOngoing
+                        ? `<button class="action-pill-btn complete-btn" type="button">המשימה בוצעה</button>`
                         : ""
                     }
-                    ${canArchive && task.archived
+                    ${canArchive && task.archived && !isOngoing
                         ? `<button class="action-pill-btn secondary restore-btn" type="button">החזר לשוטפות</button>`
                         : ""
                     }
@@ -562,7 +698,7 @@ function renderTasksFeed() {
     });
 }
 
-// ================= תצוגה 2: גאנט עבודה (לכולם) =================
+// ================= תצוגה 2: גאנט ותצוגה שבועית / חודשית =================
 function getStartOfWeekSunday(offsetWeeks = 0) {
     const now = new Date();
     const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -571,158 +707,345 @@ function getStartOfWeekSunday(offsetWeeks = 0) {
     return start;
 }
 
+function getMonthBounds(offsetMonths = 0) {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth() + offsetMonths, 1, 0, 0, 0, 0);
+    const end = new Date(now.getFullYear(), now.getMonth() + offsetMonths + 1, 0, 23, 59, 59, 999);
+    const monthNames = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+    const label = `${monthNames[start.getMonth()]} ${start.getFullYear()}`;
+    return { start, end, label };
+}
+
+function toDayKey(dateObj) {
+    return `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}-${String(dateObj.getDate()).padStart(2, "0")}`;
+}
+
+function getTaskTargetDate(task) {
+    if (!task.isOngoing && task.deadline) {
+        const d = new Date(task.deadline);
+        if (!Number.isNaN(d.getTime())) return d;
+    }
+    if (typeof task.createdAt === "number") {
+        return new Date(task.createdAt);
+    }
+    return new Date();
+}
+
+function getFilteredGanttTasks() {
+    let list = allTasks.filter(t => {
+        if (!canCurrentUserViewTask(t)) return false;
+        if (t.archived && !ganttShowCompleted) return false;
+        return true;
+    });
+
+    if (isAdminUser(currentUser) && ganttAssigneeFilter !== "all") {
+        list = list.filter(t => isTaskAssignee(t, ganttAssigneeFilter));
+    }
+
+    return list.sort((a, b) => {
+        if (Boolean(a.archived) !== Boolean(b.archived)) {
+            return a.archived ? 1 : -1;
+        }
+        const tA = (!a.isOngoing && a.deadline) ? new Date(a.deadline).getTime() : Infinity;
+        const tB = (!b.isOngoing && b.deadline) ? new Date(b.deadline).getTime() : Infinity;
+        return tA - tB;
+    });
+}
+
+function getTaskStatusMeta(task) {
+    if (task.archived) return { cls: "status-done", label: "בוצע" };
+    if (task.isOngoing) return { cls: "status-normal", label: "שוטפת" };
+    if (isTaskOverdue(task, false)) return { cls: "status-overdue", label: "חריגה" };
+    if (isTaskDueSoon(task, false)) return { cls: "status-soon", label: "ב-24 ש׳" };
+    return { cls: "status-normal", label: "בתהליך" };
+}
+
 function renderGanttChart() {
     const gridArea = document.getElementById("ganttGridArea");
     const rangeLabel = document.getElementById("ganttRangeLabel");
     if (!gridArea || !rangeLabel) return;
 
-    const weekStart = getStartOfWeekSunday(ganttWeekOffset);
-    const days = [];
-    const hebrewDays = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
-    const todayStr = new Date().toDateString();
+    const tasks = getFilteredGanttTasks();
 
-    for (let i = 0; i < 7; i++) {
-        const d = new Date(weekStart);
-        d.setDate(weekStart.getDate() + i);
-        days.push({
-            date: d,
-            dayName: hebrewDays[i],
-            label: `${d.getDate()}.${d.getMonth() + 1}`,
-            isToday: d.toDateString() === todayStr
-        });
+    if (ganttViewMode === "monthly") {
+        renderMonthlyCalendarView(gridArea, rangeLabel, tasks);
+    } else {
+        renderWeeklyAgendaGantt(gridArea, rangeLabel, tasks);
     }
+}
 
+function renderWeeklyAgendaGantt(gridArea, rangeLabel, tasks) {
+    const weekStart = getStartOfWeekSunday(ganttPeriodOffset);
     const weekEnd = new Date(weekStart);
     weekEnd.setDate(weekStart.getDate() + 6);
     weekEnd.setHours(23, 59, 59, 999);
-    rangeLabel.textContent = `${days[0].label} - ${days[6].label}`;
 
-    // סינון משימות פעילות שנגישות למשתמש
-    let ganttTasks = allTasks.filter(t => !t.archived && canCurrentUserViewTask(t));
-    if (isAdminUser(currentUser) && ganttAssigneeFilter !== "all") {
-        ganttTasks = ganttTasks.filter(t => t.assigneeId === ganttAssigneeFilter);
-    }
+    const hebrewDays = ["יום ראשון", "יום שני", "יום שלישי", "יום רביעי", "יום חמישי", "יום שישי", "שבת"];
+    const todayKey = toDayKey(new Date());
 
-    // מיון לפי תג"ב קרוב
-    ganttTasks.sort((a, b) => {
-        const tA = a.deadline ? new Date(a.deadline).getTime() : Infinity;
-        const tB = b.deadline ? new Date(b.deadline).getTime() : Infinity;
-        return tA - tB;
-    });
+    rangeLabel.textContent = `${weekStart.getDate()}.${weekStart.getMonth() + 1} - ${weekEnd.getDate()}.${weekEnd.getMonth() + 1}`;
 
-    if (ganttTasks.length === 0) {
-        gridArea.innerHTML = `<div class="empty-state" style="padding: 24px;">אין משימות פתוחות להצגה בגאנט.</div>`;
-        return;
-    }
+    let html = `<div class="weekly-agenda-list">`;
 
-    let headerHtml = `
-        <div class="gantt-header-row">
-            <div class="gantt-corner-cell">משימה / אחראי</div>
-            ${days.map(d => `
-                <div class="gantt-day-cell ${d.isToday ? "is-today" : ""}">
-                    <span>${d.dayName}</span>
-                    <span>${d.label}</span>
-                </div>
-            `).join("")}
-        </div>
-    `;
+    for (let i = 0; i < 7; i++) {
+        const dayDate = new Date(weekStart);
+        dayDate.setDate(weekStart.getDate() + i);
+        const dayKey = toDayKey(dayDate);
+        const isToday = dayKey === todayKey;
 
-    let rowsHtml = "";
-    const msPerDay = 24 * 60 * 60 * 1000;
+        const dayTasks = tasks.filter(task => {
+            const target = getTaskTargetDate(task);
+            return toDayKey(target) === dayKey;
+        });
 
-    ganttTasks.forEach(task => {
-        const assigneeObj = USERS.find(u => u.id === task.assigneeId);
-        const assigneeName = assigneeObj ? assigneeObj.displayName : (task.assigneeName || "");
-
-        const createdDate = typeof task.createdAt === "number" ? new Date(task.createdAt) : new Date();
-        createdDate.setHours(0, 0, 0, 0);
-
-        let endDate = task.deadline ? new Date(task.deadline) : new Date(createdDate.getTime() + 2 * msPerDay);
-        if (Number.isNaN(endDate.getTime())) endDate = new Date(createdDate.getTime() + 2 * msPerDay);
-        endDate.setHours(23, 59, 59, 999);
-
-        // אם תאריך הסיום מוקדם מהיצירה, נצמיד אותם
-        const startDate = createdDate <= endDate ? createdDate : new Date(endDate.getFullYear(), endDate.getMonth(), endDate.getDate());
-
-        // בדיקה אם המשימה חופפת לשבוע המוצג (או אם היא בחריגה ומציגים את השבוע הנוכחי)
-        const overdue = isTaskOverdue(task.deadline, task.archived);
-        const dueSoon = isTaskDueSoon(task.deadline, task.archived);
-
-        let effectiveEnd = endDate;
-        if (overdue && ganttWeekOffset === 0 && endDate < new Date()) {
-            effectiveEnd = new Date(); // משימה בחריגה נמתחת עד היום כדי לבלוט
-        }
-
-        const overlapsWeek = startDate <= weekEnd && effectiveEnd >= weekStart;
-        if (!overlapsWeek) return;
-
-        const startIdx = Math.max(0, Math.floor((startDate - weekStart) / msPerDay));
-        const endIdx = Math.min(6, Math.floor((effectiveEnd - weekStart) / msPerDay));
-        const colStart = startIdx + 1;
-        const colEnd = Math.max(colStart + 1, endIdx + 2);
-
-        const statusClass = overdue ? "status-overdue" : (dueSoon ? "status-soon" : "");
-        const shortDeadline = formatDeadline(task.deadline);
-
-        rowsHtml += `
-            <div class="gantt-task-row" data-task-id="${escapeHTML(task.id)}">
-                <div class="gantt-task-meta">
-                    <span class="gantt-task-title" title="${escapeHTML(task.description)}">${escapeHTML(task.description)}</span>
-                    <span class="gantt-task-assignee">${escapeHTML(assigneeName)}</span>
-                </div>
-                <div class="gantt-timeline-track">
-                    <div class="gantt-grid-bg">
-                        ${days.map(d => `<span class="${d.isToday ? "is-today-col" : ""}"></span>`).join("")}
+        html += `
+            <div class="agenda-day-card ${isToday ? "is-today" : ""} ${dayTasks.length === 0 ? "is-empty" : ""}">
+                <div class="agenda-day-header">
+                    <div class="agenda-day-title">
+                        <span class="agenda-day-name">${hebrewDays[i]}</span>
+                        <span class="agenda-day-date">${dayDate.getDate()}/${dayDate.getMonth() + 1}</span>
+                        ${isToday ? `<span class="today-pill">היום</span>` : ""}
                     </div>
-                    <div class="gantt-bar ${statusClass}" style="grid-column: ${colStart} / ${colEnd};" title="${escapeHTML(task.description)} (${escapeHTML(shortDeadline)})">
-                        <span>${escapeHTML(task.description)}</span>
-                        ${shortDeadline ? `<small>${escapeHTML(shortDeadline.split("|")[0].trim())}</small>` : ""}
-                    </div>
+                    <span class="agenda-day-count">${dayTasks.length} משימות</span>
                 </div>
+
+                ${dayTasks.length === 0
+                    ? `<div class="agenda-empty-note">אין משימות ליום זה</div>`
+                    : `<div class="agenda-day-tasks">
+                        ${dayTasks.map(task => {
+                            const status = getTaskStatusMeta(task);
+                            const assignees = getTaskAssigneeNames(task).join(", ");
+                            const timeLabel = task.isOngoing ? "משימה שוטפת" : formatDeadline(task.deadline);
+                            return `
+                                <div class="agenda-task-row ${status.cls}" data-task-id="${escapeHTML(task.id)}">
+                                    <div class="agenda-task-top">
+                                        <span class="agenda-task-name">${task.archived ? " " : ""}${escapeHTML(task.description)}</span>
+                                        <span class="agenda-status-tag ${status.cls}">${escapeHTML(status.label)}</span>
+                                    </div>
+                                    <div class="agenda-task-meta">
+                                        <span>משתתפים: ${escapeHTML(assignees)}</span>
+                                        ${timeLabel ? `<span>${escapeHTML(timeLabel)}</span>` : ""}
+                                    </div>
+                                    <div class="agenda-progress-track">
+                                        <div class="agenda-progress-fill ${status.cls}"></div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join("")}
+                    </div>`
+                }
             </div>
         `;
-    });
-
-    if (!rowsHtml) {
-        gridArea.innerHTML = `<div class="empty-state" style="padding: 24px;">אין משימות מתוכננות בטווח שבוע זה. עברי לשבוע הבא/הקודם.</div>`;
-        return;
     }
 
-    gridArea.innerHTML = `<div class="gantt-table">${headerHtml}${rowsHtml}</div>`;
+    html += `</div>`;
+    gridArea.innerHTML = html;
 
-    // לחיצה על בר בגאנט פותחת עריכה (למי שמורשה)
-    gridArea.querySelectorAll(".gantt-task-row").forEach(row => {
+    gridArea.querySelectorAll(".agenda-task-row").forEach(row => {
         row.addEventListener("click", () => {
-            const taskId = row.dataset.taskId;
-            const task = allTasks.find(t => t.id === taskId);
-            if (task && canCurrentUserManageTask(task)) {
-                openEditModal(task);
-            }
+            const task = allTasks.find(t => t.id === row.dataset.taskId);
+            if (task && canCurrentUserManageTask(task)) openEditModal(task);
         });
     });
 }
 
-// ================= תצוגה 3: דשבורד על (מנהלים בלבד) =================
+function renderMonthlyCalendarView(gridArea, rangeLabel, tasks) {
+    const { start, end, label } = getMonthBounds(ganttPeriodOffset);
+    rangeLabel.textContent = label;
+
+    const hebrewShortDays = ["א׳", "ב׳", "ג׳", "ד׳", "ה׳", "ו׳", "ש׳"];
+    const todayKey = toDayKey(new Date());
+
+    const tasksByDay = {};
+    tasks.forEach(task => {
+        const target = getTaskTargetDate(task);
+        if (target >= start && target <= end) {
+            const k = toDayKey(target);
+            if (!tasksByDay[k]) tasksByDay[k] = [];
+            tasksByDay[k].push(task);
+        }
+    });
+
+    if (!selectedMonthDayKey) {
+        if (tasksByDay[todayKey]) {
+            selectedMonthDayKey = todayKey;
+        } else {
+            const firstWithTask = Object.keys(tasksByDay).sort()[0];
+            selectedMonthDayKey = firstWithTask || toDayKey(start);
+        }
+    }
+
+    const firstWeekday = start.getDay();
+    const daysInMonth = end.getDate();
+
+    let cellsHtml = hebrewShortDays.map(d => `<div class="month-dow-cell">${d}</div>`).join("");
+
+    for (let emptyIdx = 0; emptyIdx < firstWeekday; emptyIdx++) {
+        cellsHtml += `<div class="month-day-cell is-outside"></div>`;
+    }
+
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+        const cellDate = new Date(start.getFullYear(), start.getMonth(), dayNum);
+        const key = toDayKey(cellDate);
+        const dayList = tasksByDay[key] || [];
+        const isToday = key === todayKey;
+        const isSelected = key === selectedMonthDayKey;
+
+        const dotsHtml = dayList.slice(0, 4).map(t => {
+            const st = getTaskStatusMeta(t);
+            return `<span class="month-dot ${st.cls}"></span>`;
+        }).join("");
+
+        cellsHtml += `
+            <button type="button" class="month-day-cell ${isToday ? "is-today" : ""} ${isSelected ? "is-selected" : ""} ${dayList.length > 0 ? "has-tasks" : ""}" data-day-key="${key}">
+                <span class="month-day-num">${dayNum}</span>
+                <div class="month-dots">${dotsHtml}</div>
+                ${dayList.length > 0 ? `<span class="month-count-badge">${dayList.length}</span>` : ""}
+            </button>
+        `;
+    }
+
+    const selectedTasks = tasksByDay[selectedMonthDayKey] || [];
+    const selectedParts = selectedMonthDayKey.split("-");
+    const selectedFormatted = `${selectedParts[2]}/${selectedParts[1]}/${selectedParts[0]}`;
+
+    const selectedListHtml = selectedTasks.length === 0
+        ? `<div class="month-selected-empty">אין משימות בתאריך ${escapeHTML(selectedFormatted)}.</div>`
+        : selectedTasks.map(task => {
+            const status = getTaskStatusMeta(task);
+            const assignees = getTaskAssigneeNames(task).join(", ");
+            const timeLabel = task.isOngoing ? "משימה שוטפת" : formatDeadline(task.deadline);
+            return `
+                <div class="agenda-task-row ${status.cls}" data-task-id="${escapeHTML(task.id)}">
+                    <div class="agenda-task-top">
+                        <span class="agenda-task-name">${escapeHTML(task.description)}</span>
+                        <span class="agenda-status-tag ${status.cls}">${escapeHTML(status.label)}</span>
+                    </div>
+                    <div class="agenda-task-meta">
+                        <span>משתתפים: ${escapeHTML(assignees)}</span>
+                        ${timeLabel ? `<span>${escapeHTML(timeLabel)}</span>` : ""}
+                    </div>
+                </div>
+            `;
+        }).join("");
+
+    gridArea.innerHTML = `
+        <div class="month-calendar-grid">${cellsHtml}</div>
+        <div class="month-selected-panel">
+            <div class="month-selected-header">
+                <span>משימות ליום ${escapeHTML(selectedFormatted)}</span>
+                <span>${selectedTasks.length}</span>
+            </div>
+            <div class="agenda-day-tasks">${selectedListHtml}</div>
+        </div>
+    `;
+
+    gridArea.querySelectorAll(".month-day-cell[data-day-key]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            selectedMonthDayKey = btn.dataset.dayKey;
+            renderGanttChart();
+        });
+    });
+
+    gridArea.querySelectorAll(".agenda-task-row").forEach(row => {
+        row.addEventListener("click", () => {
+            const task = allTasks.find(t => t.id === row.dataset.taskId);
+            if (task && canCurrentUserManageTask(task)) openEditModal(task);
+        });
+    });
+}
+
+// ================= תצוגה 3: דשבורד על למנהלים וגרפים =================
+function buildDonutChartSvg(segments) {
+    const total = segments.reduce((acc, s) => acc + s.value, 0);
+    const radius = 40;
+    const circumference = 2 * Math.PI * radius;
+
+    if (total === 0) {
+        return `<div class="chart-empty-state">אין נתונים להצגת גרף</div>`;
+    }
+
+    let offsetAcc = 0;
+    const circles = segments
+        .filter(s => s.value > 0)
+        .map(s => {
+            const pct = s.value / total;
+            const dash = pct * circumference;
+            const strokeDashoffset = -offsetAcc * circumference;
+            offsetAcc += pct;
+            return `
+                <circle
+                    cx="54" cy="54" r="${radius}"
+                    fill="transparent"
+                    stroke="${s.color}"
+                    stroke-width="13"
+                    stroke-dasharray="${dash} ${circumference}"
+                    stroke-dashoffset="${strokeDashoffset}"
+                    transform="rotate(-90 54 54)"
+                />
+            `;
+        }).join("");
+
+    const legendItems = segments.map(s => {
+        const pct = total > 0 ? Math.round((s.value / total) * 100) : 0;
+        return `
+            <div class="donut-legend-row">
+                <span class="donut-swatch" style="background:${s.color}"></span>
+                <span class="donut-label">${escapeHTML(s.label)}</span>
+                <strong>${s.value} (${pct}%)</strong>
+            </div>
+        `;
+    }).join("");
+
+    return `
+        <div class="donut-chart-wrap">
+            <div class="donut-svg-box">
+                <svg width="108" height="108" viewBox="0 0 108 108">
+                    <circle cx="54" cy="54" r="${radius}" fill="transparent" stroke="rgba(120,113,108,0.18)" stroke-width="13" />
+                    ${circles}
+                </svg>
+                <div class="donut-center-text">
+                    <strong>${total}</strong>
+                    <span>סה"כ</span>
+                </div>
+            </div>
+            <div class="donut-legend">${legendItems}</div>
+        </div>
+    `;
+}
+
 function renderAdminDashboard() {
     const container = document.getElementById("adminDashboardContainer");
     if (!container || !isAdminUser(currentUser)) return;
 
     const activeTasks = allTasks.filter(t => !t.archived);
-    const archivedTasks = allTasks.filter(t => t.archived === true);
-    const overdueTasks = activeTasks.filter(t => isTaskOverdue(t.deadline, false));
-    const dueSoonTasks = activeTasks.filter(t => isTaskDueSoon(t.deadline, false));
+    const ongoingTasks = activeTasks.filter(t => Boolean(t.isOngoing));
+    const scheduledOpenTasks = activeTasks.filter(t => !t.isOngoing);
+    const archivedTasks = allTasks.filter(t => !t.isOngoing && t.archived === true);
+    const overdueTasks = scheduledOpenTasks.filter(t => isTaskOverdue(t, false));
+    const dueSoonTasks = scheduledOpenTasks.filter(t => isTaskDueSoon(t, false));
+    const normalOpenTasks = scheduledOpenTasks.filter(t => !isTaskOverdue(t, false) && !isTaskDueSoon(t, false));
 
     const totalTasks = allTasks.length;
     const completionRate = totalTasks > 0 ? Math.round((archivedTasks.length / totalTasks) * 100) : 0;
 
-    // חישוב עומסים לכל חייל בצוות
+    const statusSegments = [
+        { label: "שוטפות", value: ongoingTasks.length, color: "#8c6d62" },
+        { label: "בתהליך (תג\"ב)", value: normalOpenTasks.length, color: "#524a6b" },
+        { label: "ב-24 ש׳", value: dueSoonTasks.length, color: "#f0b850" },
+        { label: "חריגת תג\"ב", value: overdueTasks.length, color: "#ed6565" },
+        { label: "הושלמו", value: archivedTasks.length, color: "#58875d" }
+    ];
+
     const memberStats = USERS.map(user => {
-        const userActive = activeTasks.filter(t => t.assigneeId === user.id);
-        const userOverdue = userActive.filter(t => isTaskOverdue(t.deadline, false));
-        const userDone = archivedTasks.filter(t => t.assigneeId === user.id);
+        const userActive = activeTasks.filter(t => isTaskAssignee(t, user.id));
+        const userOngoing = userActive.filter(t => Boolean(t.isOngoing));
+        const userOverdue = userActive.filter(t => isTaskOverdue(t, false));
+        const userDone = archivedTasks.filter(t => isTaskAssignee(t, user.id));
         return {
             user,
             openCount: userActive.length,
+            ongoingCount: userOngoing.length,
             overdueCount: userOverdue.length,
             doneCount: userDone.length
         };
@@ -730,13 +1053,11 @@ function renderAdminDashboard() {
 
     const maxOpen = Math.max(1, ...memberStats.map(m => m.openCount));
 
-    // רשימת חריגות ודחיפויות
     const urgentList = [...overdueTasks, ...dueSoonTasks].sort((a, b) => {
         return new Date(a.deadline).getTime() - new Date(b.deadline).getTime();
     });
 
     container.innerHTML = `
-        <!-- כרטיסי מדדים ראשיים -->
         <div class="kpi-grid">
             <div class="kpi-card">
                 <span class="kpi-value">${activeTasks.length}</span>
@@ -756,21 +1077,27 @@ function renderAdminDashboard() {
             </div>
         </div>
 
-        <!-- מוקד חריגות ודחיפויות -->
+        <div class="admin-panel-card">
+            <h3 class="admin-panel-title">
+                <span>גרף התפלגות משימות</span>
+            </h3>
+            ${buildDonutChartSvg(statusSegments)}
+        </div>
+
         <div class="admin-panel-card">
             <h3 class="admin-panel-title">
                 <span>מוקד דחיפויות וחריגות (${urgentList.length})</span>
             </h3>
             ${urgentList.length === 0
-                ? `<p style="font-size:0.82rem; opacity:0.75; margin:0;">אין כרגע משימות בחריגה או ב-24 השעות הקרובות.</p>`
+                ? `<p style="font-size:0.82rem; opacity:0.85; margin:0;">אין כרגע משימות בחריגה או ב-24 השעות הקרובות.</p>`
                 : urgentList.map(task => {
-                    const isOver = isTaskOverdue(task.deadline, false);
-                    const assigneeName = USERS.find(u => u.id === task.assigneeId)?.displayName || task.assigneeName || "";
+                    const isOver = isTaskOverdue(task, false);
+                    const assigneeNames = getTaskAssigneeNames(task).join(", ");
                     return `
                         <div class="urgent-item ${isOver ? "" : "is-soon"}" data-urgent-id="${escapeHTML(task.id)}">
                             <div class="urgent-item-main">
                                 <span class="urgent-item-title">${escapeHTML(task.description)}</span>
-                                <span class="urgent-item-sub">אחראי/ת: ${escapeHTML(assigneeName)} • תג"ב: ${escapeHTML(formatDeadline(task.deadline))}</span>
+                                <span class="urgent-item-sub">משתתפים: ${escapeHTML(assigneeNames)} • תג"ב: ${escapeHTML(formatDeadline(task.deadline))}</span>
                             </div>
                             <span class="mini-badge ${isOver ? "overdue" : "open"}">${isOver ? "חריגה" : "דחוף"}</span>
                         </div>
@@ -779,16 +1106,16 @@ function renderAdminDashboard() {
             }
         </div>
 
-        <!-- התפלגות עומסים לפי חייל -->
         <div class="admin-panel-card">
             <h3 class="admin-panel-title">
                 <span>עומס משימות לפי חייל/ת</span>
-                <span style="font-size:0.72rem; font-weight:400; opacity:0.7;">לחיצה לסינון</span>
+                <span style="font-size:0.72rem; font-weight:400; opacity:0.85;">לחיצה לסינון</span>
             </h3>
             <div class="workload-list">
                 ${memberStats.map(stat => {
-                    const normalOpen = Math.max(0, stat.openCount - stat.overdueCount);
-                    const normalPct = Math.round((normalOpen / maxOpen) * 100);
+                    const regularOpen = Math.max(0, stat.openCount - stat.ongoingCount - stat.overdueCount);
+                    const regularPct = Math.round((regularOpen / maxOpen) * 100);
+                    const ongoingPct = Math.round((stat.ongoingCount / maxOpen) * 100);
                     const overduePct = Math.round((stat.overdueCount / maxOpen) * 100);
 
                     return `
@@ -797,13 +1124,15 @@ function renderAdminDashboard() {
                                 <span>${escapeHTML(stat.user.displayName)}</span>
                                 <div class="workload-badges">
                                     ${stat.overdueCount > 0 ? `<span class="mini-badge overdue">${stat.overdueCount} חורגות</span>` : ""}
+                                    ${stat.ongoingCount > 0 ? `<span class="mini-badge ongoing">${stat.ongoingCount} שוטפות</span>` : ""}
                                     <span class="mini-badge open">${stat.openCount} פתוחות</span>
                                     <span class="mini-badge done">${stat.doneCount} הושלמו</span>
                                 </div>
                             </div>
                             <div class="workload-bar-bg">
                                 <div class="workload-bar-fill-overdue" style="width: ${overduePct}%"></div>
-                                <div class="workload-bar-fill-active" style="width: ${normalPct}%"></div>
+                                <div class="workload-bar-fill-ongoing" style="width: ${ongoingPct}%"></div>
+                                <div class="workload-bar-fill-active" style="width: ${regularPct}%"></div>
                             </div>
                         </div>
                     `;
@@ -812,7 +1141,6 @@ function renderAdminDashboard() {
         </div>
     `;
 
-    // לחיצה על חייל בדשבורד מעבירה ללשונית שוטפות מסוננת עליו
     container.querySelectorAll(".workload-row").forEach(row => {
         row.addEventListener("click", () => {
             const uid = row.dataset.filterUser;
@@ -823,7 +1151,6 @@ function renderAdminDashboard() {
         });
     });
 
-    // לחיצה על משימה דחופה פותחת אותה לעריכה
     container.querySelectorAll(".urgent-item").forEach(item => {
         item.addEventListener("click", () => {
             const task = allTasks.find(t => t.id === item.dataset.urgentId);
@@ -832,11 +1159,148 @@ function renderAdminDashboard() {
     });
 }
 
+// ================= ייצוא ל-PDF (שבועי / חודשי) =================
+function bindPdfExportEvents() {
+    document.getElementById("exportPdfBtn")?.addEventListener("click", () => {
+        const period = document.getElementById("pdfPeriodSelect")?.value || "weekly";
+        exportTasksToPdf(period);
+    });
+
+    document.getElementById("ganttExportPdfBtn")?.addEventListener("click", () => {
+        const period = ganttViewMode === "monthly" ? "monthly" : "weekly";
+        exportTasksToPdf(period, ganttPeriodOffset);
+    });
+}
+
+function getPeriodRange(period = "weekly", offset = 0) {
+    const now = new Date();
+    if (period === "monthly") {
+        const start = new Date(now.getFullYear(), now.getMonth() + offset, 1, 0, 0, 0, 0);
+        const end = new Date(now.getFullYear(), now.getMonth() + offset + 1, 0, 23, 59, 59, 999);
+        const label = `חודש ${start.getMonth() + 1}/${start.getFullYear()}`;
+        return { start, end, label };
+    }
+
+    const start = getStartOfWeekSunday(offset);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 6);
+    end.setHours(23, 59, 59, 999);
+    const label = `שבוע ${start.getDate()}.${start.getMonth() + 1} – ${end.getDate()}.${end.getMonth() + 1}`;
+    return { start, end, label };
+}
+
+function isTaskInRange(task, start, end) {
+    if (task.isOngoing) return true;
+    const refTimeRaw = task.deadline || task.createdAt;
+    if (!refTimeRaw) return true;
+    const t = new Date(refTimeRaw).getTime();
+    if (Number.isNaN(t)) return true;
+    return t >= start.getTime() && t <= end.getTime();
+}
+
+function exportTasksToPdf(period = "weekly", offset = 0) {
+    if (!currentUser) return;
+
+    const { start, end, label } = getPeriodRange(period, offset);
+    const periodTitle = period === "monthly" ? "דוח משימות חודשי" : "דוח משימות שבועי";
+
+    const scopedTasks = allTasks
+        .filter(canCurrentUserViewTask)
+        .filter(t => {
+            if (activeTab === "mine") return isTaskAssignee(t);
+            if (isAdminUser(currentUser) && selectedAssigneeFilter !== "all") {
+                return isTaskAssignee(t, selectedAssigneeFilter);
+            }
+            return true;
+        })
+        .filter(t => isTaskInRange(t, start, end))
+        .sort((a, b) => {
+            const tA = (!a.isOngoing && a.deadline) ? new Date(a.deadline).getTime() : Infinity;
+            const tB = (!b.isOngoing && b.deadline) ? new Date(b.deadline).getTime() : Infinity;
+            return tA - tB;
+        });
+
+    const rowsHtml = scopedTasks.length > 0
+        ? scopedTasks.map(task => {
+            const statusText = task.isOngoing
+                ? "שוטפת (ללא תג\"ב)"
+                : (task.archived ? "בוצע (ארכיון)" : (isTaskOverdue(task, false) ? "חריגת תג\"ב" : "בתהליך"));
+            const assignees = getTaskAssigneeNames(task).join(", ");
+            const dl = task.isOngoing ? "ללא תג\"ב (שוטפת)" : (formatDeadline(task.deadline) || "ללא תג\"ב");
+            return `
+                <tr class="${task.archived ? "done-row" : ""}">
+                    <td>${escapeHTML(task.description)}</td>
+                    <td>${escapeHTML(assignees)}</td>
+                    <td>${escapeHTML(dl)}</td>
+                    <td>${escapeHTML(statusText)}</td>
+                    <td>${escapeHTML(task.notes || "-")}</td>
+                </tr>
+            `;
+        }).join("")
+        : `<tr><td colspan="5" style="text-align:center; padding:18px;">אין משימות בטווח ${escapeHTML(label)}.</td></tr>`;
+
+    const printWin = window.open("", "_blank", "width=900,height=700");
+    if (!printWin) {
+        alert("יש לאפשר חלונות קופצים (Pop-ups) בדפדפן כדי להוריד PDF.");
+        return;
+    }
+
+    printWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="he" dir="rtl">
+        <head>
+            <meta charset="UTF-8">
+            <title>${escapeHTML(periodTitle)} - ${escapeHTML(label)}</title>
+            <style>
+                body { font-family: 'Heebo', Arial, sans-serif; direction: rtl; padding: 24px; color: #241C0C; }
+                h1 { margin: 0 0 6px; font-size: 22px; }
+                .meta { color: #6E5D3B; font-size: 13px; margin-bottom: 18px; }
+                table { width: 100%; border-collapse: collapse; font-size: 13px; }
+                th, td { border: 1px solid #E5D9B8; padding: 8px 10px; text-align: right; vertical-align: top; }
+                th { background: #FBF4DF; font-weight: 700; }
+                tr.done-row td { background: #FCF9F0; color: #6E5D3B; text-decoration: line-through; }
+                @media print { body { padding: 0; } }
+            </style>
+        </head>
+        <body>
+            <h1>${escapeHTML(periodTitle)} | בו"ם גדוד 450</h1>
+            <div class="meta">טווח: <strong>${escapeHTML(label)}</strong> • הופק עבור: <strong>${escapeHTML(currentUser.displayName)}</strong> • סה"כ משימות: <strong>${scopedTasks.length}</strong></div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>משימה</th>
+                        <th>משתתפים</th>
+                        <th>תג"ב</th>
+                        <th>סטטוס</th>
+                        <th>הערות</th>
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>
+            <script>
+                window.onload = function() {
+                    window.print();
+                };
+            <\/script>
+        </body>
+        </html>
+    `);
+    printWin.document.close();
+}
+
 // ================= פעולות CRUD מול Firebase =================
 async function toggleArchiveTask(task, archiveState) {
+    if (task.isOngoing && archiveState) {
+        showSuccessPopup("משימה שוטפת נשארת פעילה ללא העברה לארכיון");
+        return;
+    }
     if (!canCurrentUserArchiveTask(task)) return;
     try {
-        await update(ref(db, `unit_tasks/${task.id}`), { archived: archiveState });
+        await update(ref(db, `unit_tasks/${task.id}`), {
+            archived: archiveState,
+            completedAt: archiveState ? serverTimestamp() : null
+        });
+        showSuccessPopup(archiveState ? "המשימה סומנה כבוצעה (מופיעה בגאנט וארכיון)" : "המשימה הוחזרה לשוטפות");
     } catch (e) {
         console.error("שגיאה בעדכון משימה:", e);
     }
@@ -878,6 +1342,26 @@ document.getElementById("confirmDeleteBtn")?.addEventListener("click", async () 
 // ================= מודאל הוספה / עריכת משימה ופופ-אפ אישור =================
 const modalOverlay = document.getElementById("taskModalOverlay");
 const taskFormEl = document.getElementById("newTaskForm");
+const ongoingToggleEl = document.getElementById("taskOngoingToggle");
+const deadlineInputEl = document.getElementById("taskDeadlineInput");
+const deadlineFieldEl = deadlineInputEl?.closest(".taupe-field");
+
+function syncOngoingDeadlineState(isOngoing) {
+    if (!deadlineInputEl || !deadlineFieldEl) return;
+    if (isOngoing) {
+        deadlineInputEl.value = "";
+        deadlineInputEl.type = "text";
+        deadlineInputEl.required = false;
+        deadlineFieldEl.classList.add("is-hidden-by-ongoing");
+    } else {
+        deadlineInputEl.required = true;
+        deadlineFieldEl.classList.remove("is-hidden-by-ongoing");
+    }
+}
+
+ongoingToggleEl?.addEventListener("change", (e) => {
+    syncOngoingDeadlineState(e.target.checked);
+});
 
 function openCreateModal() {
     editingTaskId = null;
@@ -887,9 +1371,14 @@ function openCreateModal() {
     if (submitBtn) submitBtn.textContent = "העלאת אירוע";
 
     taskFormEl.reset();
-    const deadlineInput = document.getElementById("taskDeadlineInput");
-    deadlineInput.type = "text";
-    document.getElementById("taskAssigneeSelect").value = currentUser.id;
+    if (ongoingToggleEl) ongoingToggleEl.checked = false;
+    syncOngoingDeadlineState(false);
+
+    deadlineInputEl.type = "text";
+    selectedModalAssigneeIds = currentUser ? [currentUser.id] : [];
+    const searchInput = document.getElementById("assigneeSearchInput");
+    if (searchInput) searchInput.value = "";
+    renderAssigneeChecklist("");
     modalOverlay.classList.remove("hidden");
 }
 
@@ -902,12 +1391,22 @@ function openEditModal(task) {
     if (titleEl) titleEl.textContent = "עריכת משימה";
     if (submitBtn) submitBtn.textContent = "שמירת שינויים";
 
+    const isOngoing = Boolean(task.isOngoing);
+    if (ongoingToggleEl) ongoingToggleEl.checked = isOngoing;
+    syncOngoingDeadlineState(isOngoing);
+
     document.getElementById("taskDescInput").value = task.description || "";
-    const deadlineInput = document.getElementById("taskDeadlineInput");
-    deadlineInput.value = task.deadline || "";
-    deadlineInput.type = task.deadline && task.deadline.includes("T") ? "datetime-local" : "text";
-    document.getElementById("taskAssigneeSelect").value = task.assigneeId || currentUser.id;
+    deadlineInputEl.value = isOngoing ? "" : (task.deadline || "");
+    deadlineInputEl.type = !isOngoing && task.deadline && task.deadline.includes("T") ? "datetime-local" : "text";
     document.getElementById("taskNotesInput").value = task.notes || "";
+
+    selectedModalAssigneeIds = getTaskAssigneeIds(task);
+    if (selectedModalAssigneeIds.length === 0 && currentUser) {
+        selectedModalAssigneeIds = [currentUser.id];
+    }
+    const searchInput = document.getElementById("assigneeSearchInput");
+    if (searchInput) searchInput.value = "";
+    renderAssigneeChecklist("");
 
     modalOverlay.classList.remove("hidden");
 }
@@ -947,12 +1446,24 @@ taskFormEl.addEventListener("submit", async (e) => {
     e.preventDefault();
 
     const desc = document.getElementById("taskDescInput").value.trim();
-    const deadline = document.getElementById("taskDeadlineInput").value.trim();
-    const assigneeId = document.getElementById("taskAssigneeSelect").value;
+    const isOngoing = Boolean(ongoingToggleEl?.checked);
+    const deadline = isOngoing ? "" : deadlineInputEl.value.trim();
     const notes = document.getElementById("taskNotesInput").value.trim();
-    const assigneeObj = USERS.find(u => u.id === assigneeId);
 
-    if (!desc || !assigneeObj) return;
+    const validIds = selectedModalAssigneeIds.filter(id => ALLOWED_USER_IDS.has(id));
+    if (!desc || validIds.length === 0) {
+        alert("יש לבחור לפחות משתתף/ת אחד/ת למשימה.");
+        return;
+    }
+
+    if (!isOngoing && !deadline) {
+        alert('יש להזין תג"ב ביצוע או לסמן את המשימה כשוטפת.');
+        return;
+    }
+
+    const assigneeObjs = validIds.map(id => USERS.find(u => u.id === id)).filter(Boolean);
+    const primaryAssignee = assigneeObjs[0];
+    const assigneeNames = assigneeObjs.map(u => u.displayName);
 
     if (editingTaskId) {
         const existing = allTasks.find(t => t.id === editingTaskId);
@@ -961,9 +1472,14 @@ taskFormEl.addEventListener("submit", async (e) => {
         try {
             await update(ref(db, `unit_tasks/${existing.id}`), {
                 description: desc,
+                isOngoing: isOngoing,
                 deadline: deadline,
-                assigneeId: assigneeObj.id,
-                assigneeName: assigneeObj.displayName,
+                archived: isOngoing ? false : Boolean(existing.archived),
+                completedAt: isOngoing ? null : (existing.completedAt || null),
+                assigneeId: primaryAssignee.id,
+                assigneeName: primaryAssignee.displayName,
+                assigneeIds: validIds,
+                assigneeNames: assigneeNames,
                 notes: notes
             });
 
@@ -980,9 +1496,12 @@ taskFormEl.addEventListener("submit", async (e) => {
         const newTaskRef = push(tasksRef);
         await set(newTaskRef, {
             description: desc,
+            isOngoing: isOngoing,
             deadline: deadline,
-            assigneeId: assigneeObj.id,
-            assigneeName: assigneeObj.displayName,
+            assigneeId: primaryAssignee.id,
+            assigneeName: primaryAssignee.displayName,
+            assigneeIds: validIds,
+            assigneeNames: assigneeNames,
             notes: notes,
             archived: false,
             createdBy: currentUser.id,
@@ -991,6 +1510,9 @@ taskFormEl.addEventListener("submit", async (e) => {
         });
 
         e.target.reset();
+        if (ongoingToggleEl) ongoingToggleEl.checked = false;
+        syncOngoingDeadlineState(false);
+        selectedModalAssigneeIds = [];
         closeTaskModal();
         showSuccessPopup("משימה חדשה הועלתה בהצלחה");
     } catch (err) {
